@@ -1,498 +1,1165 @@
 /* Magic Mirror
- * Module: WeatherDependentClothes
- * 
- * By fruestueck based on github.com/MichMich/MagicMirror/blob/master/modules/default/currentweather
+ * Module: MMM-WeatherDependentClothes
+ *
+ * Original module by fruestueck, based on MagicMirror's weather module.
+ *
+ * Improvements:
+ * - Independent main and extended forecast summaries
+ * - Day/night awareness through OpenWeatherMap forecast data
+ * - Optional timeOfDay and feelsLike preference conditions
+ * - Safer request, timer, and weather-data handling
+ * - Duplicate-icon prevention
+ * - Clearer debug logging
  */
 Module.register("MMM-WeatherDependentClothes", {
-	// Default module config.
-	defaults: {		
+	defaults: {
 		lang: config.language,
-		
-		appid: "", // OpenWeatherMap.org API-Key
-		
-		// The locationID overrides the location, if both provided.
-		location: "Vienna,AT",
-		locationID: "", // from openweathermap.org/help/city_list.txt
-		
+
+		appid: "",
+
+		// locationID takes precedence over location when both are supplied.
+		location: "Jacksonville,FL",
+		locationID: "4160021",
+
 		apiVersion: "2.5",
 		apiBase: "https://api.openweathermap.org/data/",
 		apiWeatherEndpoint: "forecast",
-		
-		// Define amount of forecast data sets to be fetched and used
-		forecastResultLimit: 3,
-		forecastResultLimitExtended: 2,
-		
+
+		/*
+		 * OpenWeatherMap's forecast normally uses three-hour entries.
+		 *
+		 * Main group:
+		 * The first forecast entry, representing approximately the next
+		 * three hours.
+		 *
+		 * Extended group:
+		 * The following three entries, representing approximately the
+		 * following nine hours.
+		 */
+		forecastResultLimit: 1,
+		forecastResultLimitExtended: 3,
+
 		logForecastResults: false,
-		
+
 		units: config.units,
-		updateInterval: 20 * 60 * 1000, // 20 Min
+		updateInterval: 20 * 60 * 1000,
 		animationSpeed: 3000,
 		retryDelay: 4500,
 		initialLoadDelay: 1000,
-		
+		requestTimeout: 15 * 1000,
+
 		iconPath: "icons/",
-		iconScale: 1, // 1.00 = 100 %
-		iconSize: 64, // px
+		iconScale: 1,
+		iconSize: 64,
 		iconSeperator: "extendedForecastSymbol00",
-		// A list of clohtes and conditions to be matched for display
+
+		/*
+		 * Supported condition properties:
+		 *
+		 * temp_min / temp_max
+		 * feelsLike_min / feelsLike_max
+		 * weather
+		 * timeOfDay: "day", "night", or an array of either
+		 * windSpeed_min / windSpeed_max
+		 * rainfall_min / rainfall_max
+		 * cloudDensity_min / cloudDensity_max
+		 *
+		 * Minimum values are inclusive.
+		 * Maximum values are exclusive.
+		 *
+		 * Temperature and wind values use config.units.
+		 * Rainfall is always measured in millimeters.
+		 */
 		preferences: [
 			{
 				name: "Freezing",
 				icon: "cold",
 				conditions: {
-					temp_max: 0,
+					temp_max: 32
 				}
 			},
 			{
-				name: "HeavyRain",
+				name: "Heavy Rain",
 				icon: "wet",
 				conditions: {
-					rainfall_min: 14,
+					rainfall_min: 8
 				}
 			},
 			{
-				name: "HeavyWind",
+				name: "Strong Wind",
 				icon: "wind",
 				conditions: {
-					windSpeed_min: 10,
+					windSpeed_min: 20
 				}
 			},
+
+			/*
+			 * Footwear
+			 */
 			{
-				name: "Sandalen",
-				icon: "sandals",
-				conditions: {
-					temp_min: 28.0,
-				}
-			},
-			{
-				name: "Schuhe",
+				name: "Day Shoes",
 				icon: "shoes",
 				conditions: {
-					temp_min: 0.0,
-					temp_max: 28.0,
+					timeOfDay: "day",
+					temp_max: 82
 				}
 			},
 			{
-				name: "warme Hose",
+				name: "Day Sandals",
+				icon: "sandals",
+				conditions: {
+					timeOfDay: "day",
+					temp_min: 82
+				}
+			},
+			{
+				name: "Night Shoes",
+				icon: "shoes",
+				conditions: {
+					timeOfDay: "night",
+					temp_max: 86
+				}
+			},
+			{
+				name: "Hot Night Sandals",
+				icon: "sandals",
+				conditions: {
+					timeOfDay: "night",
+					temp_min: 86
+				}
+			},
+
+			/*
+			 * Lower body
+			 */
+			{
+				name: "Warm Pants",
 				icon: "pants-cold",
 				conditions: {
-					temp_max: 8.0,
-				},
+					temp_max: 50
+				}
 			},
 			{
-				name: "lange Hose",
+				name: "Pants",
 				icon: "pants",
 				conditions: {
-					temp_min: 8.0,
-					temp_max: 16.0,
-				},
+					temp_min: 50,
+					temp_max: 72
+				}
 			},
 			{
-				name: "kurze Hose",
+				name: "Night Pants",
+				icon: "pants",
+				conditions: {
+					timeOfDay: "night",
+					temp_min: 72,
+					temp_max: 82
+				}
+			},
+			{
+				name: "Day Shorts",
 				icon: "shorts",
 				conditions: {
-					temp_min: 16.0,
-				},
+					timeOfDay: "day",
+					temp_min: 72
+				}
 			},
-						{
-				name: "Winterjacke",
+			{
+				name: "Hot Night Shorts",
+				icon: "shorts",
+				conditions: {
+					timeOfDay: "night",
+					temp_min: 82
+				}
+			},
+
+			/*
+			 * Upper body
+			 */
+			{
+				name: "Heavy Coat",
 				icon: "jacket-cold",
 				conditions: {
-					temp_max: 2.0,
-				},
+					temp_max: 45
+				}
 			},
 			{
-				name: "Jacke",
+				name: "Light Jacket",
 				icon: "jacket",
 				conditions: {
-					temp_min: 2.0,
-					temp_max: 9.0,
-					rainfall_max: 3,
-				},
+					temp_min: 45,
+					temp_max: 55,
+					rainfall_max: 2
+				}
 			},
 			{
-				name: "Regenjacke",
+				name: "Rain Jacket",
 				icon: "jacket-wet",
 				conditions: {
-					temp_min: 2.0,
-					temp_max: 9.0,
-					rainfall_min: 3,
-				},
+					rainfall_min: 2,
+					rainfall_max: 8
+				}
 			},
 			{
 				name: "Pullover",
 				icon: "hoodie",
 				conditions: {
-					temp_min: 9.0,
-					temp_max: 14.0,
-				},
-			},
-			{
-				name: "langes Shirt",
-				icon: "shirt",
-				conditions: {
-					temp_min: 14.0,
-					temp_max: 17.0,
-				},
-			},
-			{
-				name: "kurzes T-Shirt",
-				icon: "shirt-t",
-				conditions: {
-					temp_min: 17.0,
-				},
-			},
-			{
-				name: "Regenschirm",
-				icon: "umbrella2",
-				conditions: {
-					rainfall_min: 4, // mm
-				},
-			},
-			{
-				name: "Sonnenbrille",
-				icon: "sunglasses",
-				conditions: {
-					weather: "clear",
-				},
-			},
-			{
-				name: "Sonnenbrille",
-				icon: "sunglasses",
-				conditions: {
-					weather: "clouds",
-					cloudDensity_max: 50,
-				},
-			},
-			{
-				name: "Hut",
-				icon: "hat",
-				conditions: {
-					windSpeed_min: 6.0,
+					temp_min: 55,
+					temp_max: 64
 				}
 			},
-		],
-		
+			{
+				name: "Long Sleeve Shirt",
+				icon: "shirt",
+				conditions: {
+					temp_min: 64,
+					temp_max: 72
+				}
+			},
+			{
+				name: "Cool Night Long Sleeve Shirt",
+				icon: "shirt",
+				conditions: {
+					timeOfDay: "night",
+					temp_min: 72,
+					temp_max: 76
+				}
+			},
+			{
+				name: "Day Short Sleeve Shirt",
+				icon: "shirt-t",
+				conditions: {
+					timeOfDay: "day",
+					temp_min: 72,
+					temp_max: 88
+				}
+			},
+			{
+				name: "Night Short Sleeve Shirt",
+				icon: "shirt-t",
+				conditions: {
+					timeOfDay: "night",
+					temp_min: 76
+				}
+			},
+			{
+				name: "Day Tank Top",
+				icon: "tanktop",
+				conditions: {
+					timeOfDay: "day",
+					temp_min: 88
+				}
+			},
+
+			/*
+			 * Rain accessories
+			 */
+			{
+				name: "Umbrella",
+				icon: "umbrella2",
+				conditions: {
+					rainfall_min: 0.5,
+					rainfall_max: 2
+				}
+			},
+
+			/*
+			 * Daytime-only accessories
+			 */
+			{
+				name: "Sunglasses",
+				icon: "sunglasses",
+				conditions: {
+					timeOfDay: "day",
+					weather: "clear"
+				}
+			},
+			{
+				name: "Sunglasses - Light Clouds",
+				icon: "sunglasses",
+				conditions: {
+					timeOfDay: "day",
+					weather: "clouds",
+					cloudDensity_max: 50
+				}
+			}
+		]
 	},
-	
-	// Define required translations.
+
 	getTranslations: function() {
 		return false;
 	},
-	
-	// Define start sequence
+
 	start: function() {
-		Log.info("Starting module: " + this.name);
-		
-		this.temperature = null;
-		this.temperatureMin = null;
-		this.temperatureMax = null;
-		this.weatherType = null;
-		this.weatherDescription = null;
-		this.windSpeed = null;
-		this.rainfall = null; // mm
-		this.cloudDensity = null; // %
-		//this.feelsLike   = null;
+		Log.info(`Starting module: ${this.name}`);
+
+		this.temperature = [null, null];
+		this.feelsLike = [null, null];
+
+		this.temperatureMin = [null, null];
+		this.temperatureMax = [null, null];
+
+		this.weatherType = ["", ""];
+		this.weatherDescription = ["", ""];
+
+		this.timeOfDay = ["day", "day"];
+
+		this.windSpeed = [0, 0];
+		this.rainfall = [0, 0];
+		this.cloudDensity = [0, 0];
+
+		this.hasExtendedForecast = false;
 		this.loaded = false;
-		
-		// schedule first update
+		this.updateTimer = null;
+
 		this.scheduleUpdate(this.config.initialLoadDelay);
 	},
-	
-	// Override dom generator.
-	// Html content for this module will be displayed based on the
-	// preferences (weather matchin clothes conditions).
+
 	getDom: function() {
-		var wrapper = document.createElement("div");
-		
-		if(this.config.appid === "") {
-			wrapper.innerHTML = "Missing appid of openweathermap.org in the config for module: " + this.name + ".";
+		const wrapper = document.createElement("div");
+
+		if (!this.config.appid) {
+			wrapper.innerHTML =
+				`Missing appid of openweathermap.org in the config for module: ${this.name}.`;
+
 			return wrapper;
 		}
-		
+
 		if (!this.loaded) {
 			wrapper.innerHTML = this.translate("LOADING");
 			return wrapper;
 		}
-		
-		var forecast = document.createElement("div");
-		var forecastExtended = document.createElement("div");
-		forecast.setAttribute('style', "display: inline;");
-		forecastExtended.setAttribute('style', "display: inline;");
-		
-		// for each clothing
-		for (var p in this.config.preferences) {
-			var cloth = this.config.preferences[p];
-			let match = [true, true];
-			
-			// check if any defined conditions doesn't match
-			var condition = cloth.conditions;
-			
-			// Temp condition min<current<=max
-			if (typeof condition.temp_min !== "undefined"){
-				if (condition.temp_min > this.temperature[0]) match[0] = false;
-				if (condition.temp_min > this.temperature[1]) match[1] = false;
+
+		const forecast = document.createElement("div");
+		const forecastExtended = document.createElement("div");
+
+		forecast.style.display = "inline";
+		forecastExtended.style.display = "inline";
+
+		const displayedMainIcons = new Set();
+		const displayedExtendedIcons = new Set();
+
+		for (const cloth of this.config.preferences) {
+			if (!cloth || !cloth.icon) {
+				continue;
 			}
-			if (typeof condition.temp_max !== "undefined") {
-				if (condition.temp_max <= this.temperature[0]) match[0] = false;
-				if (condition.temp_max <= this.temperature[1]) match[1] = false;
-			}
-			// Weather condition != required
-			if ((typeof condition.weather !== "undefined") &&
-				((condition.weather || '').toLowerCase() != this.weatherType)) {
-				match[0] = false;
-				//if ((condition.weather || '').toLowerCase() != this.weatherType) {					
-					match[1] = false;
-				//}
-			}
-			// Wind Speed condition min<current<=max
-			if ((typeof condition.windSpeed_min !== "undefined") &&
-				(condition.windSpeed_min > this.windSpeed[0])) {
-				match[0] = false;
-				if (condition.windSpeed_min > this.windSpeed[1]) {
-					match[1] = false;
-				}
-			}
-			if ((typeof condition.windSpeed_max !== "undefined") &&
-				(condition.windSpeed_max <= this.windSpeed[0])) {
-				match[0] = false;
-				if (condition.windSpeed_max <= this.windSpeed[1]) {
-					match[1] = false;
-				}
-			}
-			// Rainfall condition min<current<=max
-			if ((typeof condition.rainfall_min !== "undefined") &&
-				(condition.rainfall_min > this.rainfall[0])) {
-				match[0] = false;					
-				if (condition.rainfall_min > this.rainfall[1]) {
-					match[1] = false;
-				}
-			}
-			if ((typeof condition.rainfall_max !== "undefined") &&
-				(condition.rainfall_max <= this.rainfall[0])) {
-				match[0] = false;						
-				if (condition.rainfall_max <= this.rainfall[1]) {
-					match[1] = false;
-				}
-			}
-			
-			// Cloud Density condition min<current<=max
-			if ((typeof condition.cloudDensity_min !== "undefined") &&
-				(condition.cloudDensity_min > this.cloudDensity[0])) {
-				match[0] = false;
-				if (condition.cloudDensity_min > this.cloudDensity[1]) {
-					match[1] = false;
-				}
-			}
-			if ((typeof condition.cloudDensity_max !== "undefined") &&
-				(condition.cloudDensity_max <= this.cloudDensity[0])) {
-				match[0] = false;
-				if (condition.cloudDensity_max <= this.cloudDensity[1]) {
-					match[1] = false;
-				}
-			}
-			
-			// and display the item
-			if (match[0]) {
-				var img = document.createElement("img");
-				img.setAttribute('src', this.data.path + this.config.iconPath + cloth.icon + ".png");
-				img.setAttribute('alt', "["+cloth.name+"]");
-				if (this.config.iconScale !== 1) {
-					img.setAttribute('style', "height: " + (this.config.iconScale*this.config.iconSize) + "px; width: auto;");
-				}
-				forecast.appendChild(img);
-			} else
-			if (match[1]){
-				var img = document.createElement("img");
-				img.setAttribute('src', this.data.path + this.config.iconPath + cloth.icon + ".png");
-				img.setAttribute('alt', "["+cloth.name+"]");
-				if (this.config.iconScale !== 1) {
-					img.setAttribute('style', "height: " + (this.config.iconScale*this.config.iconSize) + "px; width: auto;");
-				}
-				forecastExtended.appendChild(img);
+
+			const conditions = cloth.conditions || {};
+
+			const mainMatch =
+				this.matchesConditions(conditions, 0);
+
+			const extendedMatch =
+				this.hasExtendedForecast &&
+				this.matchesConditions(conditions, 1);
+
+			if (
+				mainMatch &&
+				!displayedMainIcons.has(cloth.icon)
+			) {
+				forecast.appendChild(
+					this.createClothingIcon(cloth)
+				);
+
+				displayedMainIcons.add(cloth.icon);
+			} else if (
+				extendedMatch &&
+				!displayedExtendedIcons.has(cloth.icon) &&
+				!displayedMainIcons.has(cloth.icon)
+			) {
+				forecastExtended.appendChild(
+					this.createClothingIcon(cloth)
+				);
+
+				displayedExtendedIcons.add(cloth.icon);
 			}
 		}
-		
+
 		wrapper.appendChild(forecast);
-		
-		// Display Exteneded forecast if items to display exist
-		if (forecastExtended.children.length !== 0) {				
-			var imgSeperator = document.createElement("img");
-			imgSeperator.setAttribute('src', this.data.path + this.config.iconPath + this.config.iconSeperator + ".png");
-			imgSeperator.setAttribute('alt', "8|+5");
-			imgSeperator.setAttribute('style', "height: " + (this.config.iconScale*this.config.iconSize) 
-				+ "px; width: auto; display: inline; padding: 0 5px;");
-			wrapper.appendChild(imgSeperator);
+
+		if (forecastExtended.children.length > 0) {
+			const separator = document.createElement("img");
+
+			separator.src =
+				this.data.path +
+				this.config.iconPath +
+				this.config.iconSeperator +
+				".png";
+
+			separator.alt = "Extended forecast";
+
+			separator.style.height =
+				`${this.config.iconScale * this.config.iconSize}px`;
+
+			separator.style.width = "auto";
+			separator.style.display = "inline";
+			separator.style.padding = "0 5px";
+
+			wrapper.appendChild(separator);
 			wrapper.appendChild(forecastExtended);
 		}
-		
-		// Log forecast data
-		var debugtext = this.temperature + "°C, "
-			+ "rain: "+this.rainfall + "mm, " + 
-			this.weatherType + ", wind:" + this.windSpeed + " m/s, " +
-			"clouds:" +this.cloudDensity + "%";
-		if (this.config.logForecastResults) {
-			Log.log(debugtext);
-		}
-	
+
 		return wrapper;
 	},
-	
-	/* getParams()
-	 * Generates an url with openweathermap.org api parameters based on the config
-	 * return String
-	 */	 
-	getParams: function() {
-		var params = "?";
-		if(this.config.locationID) {
-			params += "id=" + this.config.locationID;
-		} else if (this.config.location) {
-			params += "q=" + this.config.location;
-		} else {
-			// this.hide(100, {lockString:this.identifier});
-			return;
+
+	createClothingIcon: function(cloth) {
+		const image = document.createElement("img");
+
+		image.src =
+			this.data.path +
+			this.config.iconPath +
+			cloth.icon +
+			".png";
+
+		image.alt = `[${cloth.name || cloth.icon}]`;
+		image.title = cloth.name || cloth.icon;
+
+		if (this.config.iconScale !== 1) {
+			image.style.height =
+				`${this.config.iconScale * this.config.iconSize}px`;
+
+			image.style.width = "auto";
 		}
-		
-		params += "&units=" + this.config.units;
-		params += "&lang=" + this.config.lang;
-		params += "&APPID=" + this.config.appid;
-		if (this.config.forecastResultLimit !== 0) {
-			// limit forecast results, default to 6 upon undefined
-			params += "&cnt=" + (this.config.forecastResultLimit + 
-				this.config.forecastResultLimitExtended || 6);
-		}
-		
-		return params;
+
+		return image;
 	},
-	
-	// updateWeather()
-	// Fetches latest weather data and hands it to processWeather(data)
-	// Schedules next update with retry-/refresh-delay
+
+	matchesConditions: function(condition, forecastIndex) {
+		if (
+			forecastIndex === 1 &&
+			!this.hasExtendedForecast
+		) {
+			return false;
+		}
+
+		const temperature =
+			Number(this.temperature[forecastIndex]);
+
+		const feelsLike =
+			Number(this.feelsLike[forecastIndex]);
+
+		const windSpeed =
+			Number(this.windSpeed[forecastIndex]);
+
+		const rainfall =
+			Number(this.rainfall[forecastIndex]);
+
+		const cloudDensity =
+			Number(this.cloudDensity[forecastIndex]);
+
+		if (
+			!this.matchesRange(
+				temperature,
+				condition.temp_min,
+				condition.temp_max
+			)
+		) {
+			return false;
+		}
+
+		if (
+			!this.matchesRange(
+				feelsLike,
+				condition.feelsLike_min,
+				condition.feelsLike_max
+			)
+		) {
+			return false;
+		}
+
+		if (
+			!this.matchesRange(
+				windSpeed,
+				condition.windSpeed_min,
+				condition.windSpeed_max
+			)
+		) {
+			return false;
+		}
+
+		if (
+			!this.matchesRange(
+				rainfall,
+				condition.rainfall_min,
+				condition.rainfall_max
+			)
+		) {
+			return false;
+		}
+
+		if (
+			!this.matchesRange(
+				cloudDensity,
+				condition.cloudDensity_min,
+				condition.cloudDensity_max
+			)
+		) {
+			return false;
+		}
+
+		if (
+			typeof condition.weather !== "undefined" &&
+			!this.matchesNamedValue(
+				this.weatherType[forecastIndex],
+				condition.weather
+			)
+		) {
+			return false;
+		}
+
+		if (
+			typeof condition.timeOfDay !== "undefined" &&
+			!this.matchesNamedValue(
+				this.timeOfDay[forecastIndex],
+				condition.timeOfDay
+			)
+		) {
+			return false;
+		}
+
+		return true;
+	},
+
+	matchesRange: function(value, minimum, maximum) {
+		if (typeof minimum !== "undefined") {
+			if (
+				!Number.isFinite(value) ||
+				value < Number(minimum)
+			) {
+				return false;
+			}
+		}
+
+		if (typeof maximum !== "undefined") {
+			if (
+				!Number.isFinite(value) ||
+				value >= Number(maximum)
+			) {
+				return false;
+			}
+		}
+
+		return true;
+	},
+
+	matchesNamedValue: function(actualValue, expectedValue) {
+		const actual =
+			String(actualValue || "").toLowerCase();
+
+		const expectedValues =
+			Array.isArray(expectedValue)
+				? expectedValue
+				: [expectedValue];
+
+		return expectedValues.some((value) => {
+			return (
+				String(value || "").toLowerCase() === actual
+			);
+		});
+	},
+
+	getParams: function() {
+		const params = [];
+
+		if (this.config.locationID) {
+			params.push(
+				`id=${encodeURIComponent(this.config.locationID)}`
+			);
+		} else if (this.config.location) {
+			params.push(
+				`q=${encodeURIComponent(this.config.location)}`
+			);
+		} else {
+			return null;
+		}
+
+		params.push(
+			`units=${encodeURIComponent(this.config.units)}`
+		);
+
+		params.push(
+			`lang=${encodeURIComponent(this.config.lang)}`
+		);
+
+		params.push(
+			`APPID=${encodeURIComponent(this.config.appid)}`
+		);
+
+		const mainCount = Math.max(
+			1,
+			Number(this.config.forecastResultLimit) || 1
+		);
+
+		const extendedCount = Math.max(
+			0,
+			Number(
+				this.config.forecastResultLimitExtended
+			) || 0
+		);
+
+		params.push(`cnt=${mainCount + extendedCount}`);
+
+		return `?${params.join("&")}`;
+	},
+
 	updateWeather: function() {
-		if (this.config.appid === "") {
-			Log.error(this.name + ": APPID not set!");
+		if (!this.config.appid) {
+			Log.error(`${this.name}: APPID not set.`);
 			return;
 		}
-		
-		var url = this.config.apiBase + this.config.apiVersion + "/" + this.config.apiWeatherEndpoint + this.getParams();
-		var self = this;
-		var retry = true;
-				
-		var weatherRequest = new XMLHttpRequest();
-		weatherRequest.open("GET", url, true);
-		weatherRequest.onreadystatechange = function() {
-			if(this.readyState === 4) {
-				if (this.status === 200) {
-					self.processWeather(JSON.parse(this.response));
-				} else if (this.status === 401) {
-					self.updateDom();
-					
-					Log.error(self.name + ": Incorrect APPID.");
-					retry = true;
-				} else {
-					Log.error(self.name + ": Could not load weather.");
+
+		const params = this.getParams();
+
+		if (!params) {
+			Log.error(
+				`${this.name}: No location or locationID configured.`
+			);
+
+			this.scheduleUpdate(this.config.retryDelay);
+			return;
+		}
+
+		const url =
+			this.config.apiBase +
+			this.config.apiVersion +
+			"/" +
+			this.config.apiWeatherEndpoint +
+			params;
+
+		const request = new XMLHttpRequest();
+
+		request.open("GET", url, true);
+		request.timeout = this.config.requestTimeout;
+
+		request.onload = () => {
+			if (request.status === 200) {
+				try {
+					this.processWeather(
+						JSON.parse(request.responseText)
+					);
+
+					this.scheduleUpdate(
+						this.config.updateInterval
+					);
+				} catch (error) {
+					Log.error(
+						`${this.name}: Could not parse weather response.`,
+						error
+					);
+
+					this.scheduleUpdate(
+						this.config.retryDelay
+					);
 				}
-				
-				if (retry) {
-					self.scheduleUpdate((self.loaded) ? -1 : self.config.retryDelay);
-				}
+			} else if (request.status === 401) {
+				Log.error(
+					`${this.name}: Incorrect APPID.`
+				);
+
+				this.scheduleUpdate(
+					this.config.retryDelay
+				);
+			} else {
+				Log.error(
+					`${this.name}: Weather request failed with HTTP ${request.status}.`
+				);
+
+				this.scheduleUpdate(
+					this.config.retryDelay
+				);
 			}
 		};
-		weatherRequest.send();
+
+		request.onerror = () => {
+			Log.error(
+				`${this.name}: Could not load weather.`
+			);
+
+			this.scheduleUpdate(
+				this.config.retryDelay
+			);
+		};
+
+		request.ontimeout = () => {
+			Log.error(
+				`${this.name}: Weather request timed out.`
+			);
+
+			this.scheduleUpdate(
+				this.config.retryDelay
+			);
+		};
+
+		request.send();
 	},
-	
-	/* processWeather()
-	 * Processes provided weather data, stores needed values into global
-	 * variables and calls updateDom()
-	 * 
-	 * expects openweathermap data
-	 */
+
 	processWeather: function(data) {
-		// simple check for valid data
-		if (!data || !data.list[0].main || typeof data.list[0].main.temp === "undefined") {
-			Log.error("processWeather() could not process data. Duping data to log...");
-			Log.log(data);
+		if (
+			!data ||
+			!Array.isArray(data.list) ||
+			data.list.length === 0
+		) {
+			Log.error(
+				`${this.name}: Weather response did not contain forecast data.`
+			);
+
+			if (this.config.logForecastResults) {
+				Log.log(data);
+			}
+
 			return;
 		}
-		
-		let decimals = 1;
-		this.temperature = [parseFloat(data.list[0].main.temp).toFixed(decimals), 0];
-		this.windSpeed = [parseFloat(data.list[0].wind.speed).toFixed(decimals), 0];
-		var dLen = data.list.length;
-		var cext = this.config.forecastResultLimit;
-		if (dLen >= cext) {
-			this.temperature[1] = data.list[cext].main.temp;
-			this.windSpeed[1] = data.list[cext].wind.speed;
+
+		const mainCount = Math.max(
+			1,
+			Number(this.config.forecastResultLimit) || 1
+		);
+
+		const extendedCount = Math.max(
+			0,
+			Number(
+				this.config.forecastResultLimitExtended
+			) || 0
+		);
+
+		const mainForecasts =
+			data.list.slice(0, mainCount);
+
+		const extendedForecasts =
+			data.list.slice(
+				mainCount,
+				mainCount + extendedCount
+			);
+
+		const mainSummary =
+			this.summarizeForecastWindow(
+				mainForecasts,
+				data.city
+			);
+
+		const extendedSummary =
+			this.summarizeForecastWindow(
+				extendedForecasts,
+				data.city
+			);
+
+		if (!mainSummary) {
+			Log.error(
+				`${this.name}: Could not summarize the main forecast window.`
+			);
+
+			return;
 		}
-		
-		this.weatherType = (data.list[0].weather[0].main || '').toLowerCase(); // e.g. "Rain"
-		this.weatherDescription = data.list[0].weather[0].description; // e.g. "leichter Regen"
-		
-		// prepair
-		this.rainfall = [0,0];
-		
-		this.cloudDensity = [0, 0];
-		this.temperatureMin = [this.temperature[0], this.temperature[1]];
-		this.temperatureMax = [this.temperature[0], this.temperature[1]];
+
+		this.hasExtendedForecast =
+			Boolean(extendedSummary);
+
+		this.temperature = [
+			mainSummary.temperature,
+			extendedSummary
+				? extendedSummary.temperature
+				: null
+		];
+
+		this.feelsLike = [
+			mainSummary.feelsLike,
+			extendedSummary
+				? extendedSummary.feelsLike
+				: null
+		];
+
+		this.temperatureMin = [
+			mainSummary.temperatureMin,
+			extendedSummary
+				? extendedSummary.temperatureMin
+				: null
+		];
+
+		this.temperatureMax = [
+			mainSummary.temperatureMax,
+			extendedSummary
+				? extendedSummary.temperatureMax
+				: null
+		];
+
+		this.weatherType = [
+			mainSummary.weatherType,
+			extendedSummary
+				? extendedSummary.weatherType
+				: ""
+		];
+
+		this.weatherDescription = [
+			mainSummary.weatherDescription,
+			extendedSummary
+				? extendedSummary.weatherDescription
+				: ""
+		];
+
+		this.timeOfDay = [
+			mainSummary.timeOfDay,
+			extendedSummary
+				? extendedSummary.timeOfDay
+				: mainSummary.timeOfDay
+		];
+
+		this.windSpeed = [
+			mainSummary.windSpeed,
+			extendedSummary
+				? extendedSummary.windSpeed
+				: 0
+		];
+
+		this.rainfall = [
+			mainSummary.rainfall,
+			extendedSummary
+				? extendedSummary.rainfall
+				: 0
+		];
+
+		this.cloudDensity = [
+			mainSummary.cloudDensity,
+			extendedSummary
+				? extendedSummary.cloudDensity
+				: 0
+		];
+
+		this.loaded = true;
+
+		this.show(
+			this.config.animationSpeed,
+			{
+				lockString: this.identifier
+			}
+		);
+
+		this.updateDom(
+			this.config.animationSpeed
+		);
+
 		if (this.config.logForecastResults) {
 			Log.log(data);
+
+			Log.log(
+				`${this.name}: ` +
+				`temperature=${this.temperature}, ` +
+				`feelsLike=${this.feelsLike}, ` +
+				`rain=${this.rainfall}mm, ` +
+				`weather=${this.weatherType}, ` +
+				`timeOfDay=${this.timeOfDay}, ` +
+				`wind=${this.windSpeed}, ` +
+				`clouds=${this.cloudDensity}%`
+			);
 		}
-		
-		// process forcast data
-		for (var c in data.list) {
-			var forecast = data.list[c];
-			var fc = (cext<=c)?1:0; // index: forecast or extended forecast
-			// forecast temperature min/max
-			if (forecast.main.temp > this.temperatureMax[fc]) {
-				this.temperatureMax[fc] = forecast.main.temp;
-			} else if (forecast.main.temp < this.temperatureMin[fc]) {
-				this.temperatureMin[fc] = forecast.main.temp;
-			}
-			// sum up parameters: rainfall
-			if ((typeof forecast.rain !== "undefined") &&
-				(typeof forecast.rain['3h'] !== "undefined")){
-				this.rainfall[fc] += forecast.rain['3h'];
-			}
-			// retrieve hightest parameter: windspeed, clouddenisty
-			if ((typeof forecast.clouds !== "undefined") &&
-				(typeof forecast.clouds['all'] !== "undefined") &&
-				(this.cloudDensity[fc] < forecast.clouds['all'])) {
-				this.cloudDensity[fc] = forecast.clouds['all'];
-			}
-			if ((typeof forecast.wind !== "undefined") && 
-				(typeof forecast.wind.speed !== "undefined") &&
-				(this.windSpeed[fc] < forecast.wind.speed)){
-				this.windSpeed[fc] = forecast.wind.speed;
-			}
-		}
-		this.temperature[0] = parseFloat(this.temperatureMax[0]/2 + this.temperatureMin[0]/2).toFixed(decimals);
-		this.temperature[1] = parseFloat(this.temperatureMax[1]/2 + this.temperatureMin[1]/2).toFixed(decimals);
-		
-		this.rainfall[1] = parseFloat(this.rainfall[1]+this.rainfall[0]).toFixed(decimals);
-		this.rainfall[0] = parseFloat(this.rainfall[0]).toFixed(decimals);
-		
-		//this.feelsLike = null;
-		
-		this.show(this.config.animationSpeed, {lockString:this.identifier });
-		this.loaded = true;
-		this.updateDom(this.config.animationSpeed);
 	},
-	
-	
-	/* scheduleUpdate()
-	 * Schedule next update. Template function
-	 * 
-	 * argument delay number - Milliseconds before next update. If empty, this.config.updateinterval is used.
-	 */
+
+	summarizeForecastWindow: function(forecasts, city) {
+		if (
+			!Array.isArray(forecasts) ||
+			forecasts.length === 0
+		) {
+			return null;
+		}
+
+		const temperatures = [];
+		const feelsLikeValues = [];
+
+		const weatherCounts = new Map();
+		const weatherDescriptions = new Map();
+		const timeOfDayCounts = new Map();
+
+		let rainfall = 0;
+		let windSpeed = 0;
+		let cloudDensity = 0;
+
+		for (const forecast of forecasts) {
+			if (forecast && forecast.main) {
+				const temperature =
+					Number(forecast.main.temp);
+
+				if (Number.isFinite(temperature)) {
+					temperatures.push(temperature);
+				}
+
+				const feelsLike =
+					Number(forecast.main.feels_like);
+
+				if (Number.isFinite(feelsLike)) {
+					feelsLikeValues.push(feelsLike);
+				}
+			}
+
+			if (forecast && forecast.rain) {
+				const rain = Number(
+					forecast.rain["3h"] ||
+					forecast.rain["1h"] ||
+					0
+				);
+
+				if (Number.isFinite(rain)) {
+					rainfall += rain;
+				}
+			}
+
+			if (forecast && forecast.wind) {
+				const currentWind =
+					Number(forecast.wind.speed);
+
+				if (Number.isFinite(currentWind)) {
+					windSpeed = Math.max(
+						windSpeed,
+						currentWind
+					);
+				}
+			}
+
+			if (forecast && forecast.clouds) {
+				const clouds =
+					Number(forecast.clouds.all);
+
+				if (Number.isFinite(clouds)) {
+					cloudDensity = Math.max(
+						cloudDensity,
+						clouds
+					);
+				}
+			}
+
+			const weather =
+				this.getWeatherType(forecast);
+
+			if (weather) {
+				weatherCounts.set(
+					weather,
+					(weatherCounts.get(weather) || 0) + 1
+				);
+
+				if (
+					!weatherDescriptions.has(weather)
+				) {
+					weatherDescriptions.set(
+						weather,
+						this.getWeatherDescription(
+							forecast
+						)
+					);
+				}
+			}
+
+			const period =
+				this.getForecastTimeOfDay(
+					forecast,
+					city
+				);
+
+			timeOfDayCounts.set(
+				period,
+				(timeOfDayCounts.get(period) || 0) + 1
+			);
+		}
+
+		if (temperatures.length === 0) {
+			return null;
+		}
+
+		const temperatureMin =
+			Math.min(...temperatures);
+
+		const temperatureMax =
+			Math.max(...temperatures);
+
+		const temperature = this.roundOne(
+			(temperatureMin + temperatureMax) / 2
+		);
+
+		const feelsLike =
+			feelsLikeValues.length > 0
+				? this.roundOne(
+					(
+						Math.min(...feelsLikeValues) +
+						Math.max(...feelsLikeValues)
+					) / 2
+				)
+				: temperature;
+
+		const weatherType =
+			this.getDominantValue(
+				weatherCounts,
+				this.getWeatherType(forecasts[0])
+			);
+
+		const timeOfDay =
+			this.getDominantValue(
+				timeOfDayCounts,
+				this.getForecastTimeOfDay(
+					forecasts[0],
+					city
+				)
+			);
+
+		return {
+			temperature: temperature,
+			feelsLike: feelsLike,
+
+			temperatureMin:
+				this.roundOne(temperatureMin),
+
+			temperatureMax:
+				this.roundOne(temperatureMax),
+
+			weatherType: weatherType,
+
+			weatherDescription:
+				weatherDescriptions.get(weatherType) || "",
+
+			timeOfDay: timeOfDay,
+
+			windSpeed:
+				this.roundOne(windSpeed),
+
+			rainfall:
+				this.roundOne(rainfall),
+
+			cloudDensity:
+				this.roundOne(cloudDensity)
+		};
+	},
+
+	getWeatherType: function(forecast) {
+		if (
+			forecast &&
+			Array.isArray(forecast.weather) &&
+			forecast.weather[0] &&
+			forecast.weather[0].main
+		) {
+			return String(
+				forecast.weather[0].main
+			).toLowerCase();
+		}
+
+		return "";
+	},
+
+	getWeatherDescription: function(forecast) {
+		if (
+			forecast &&
+			Array.isArray(forecast.weather) &&
+			forecast.weather[0] &&
+			forecast.weather[0].description
+		) {
+			return String(
+				forecast.weather[0].description
+			);
+		}
+
+		return "";
+	},
+
+	getForecastTimeOfDay: function(forecast, city) {
+		/*
+		 * Preferred source: OpenWeatherMap's forecast sys.pod field.
+		 * "d" means day and "n" means night.
+		 */
+		if (
+			forecast &&
+			forecast.sys &&
+			(
+				forecast.sys.pod === "d" ||
+				forecast.sys.pod === "n"
+			)
+		) {
+			return (
+				forecast.sys.pod === "n"
+					? "night"
+					: "day"
+			);
+		}
+
+		/*
+		 * First fallback: the suffix on the weather icon.
+		 */
+		if (
+			forecast &&
+			Array.isArray(forecast.weather) &&
+			forecast.weather[0] &&
+			typeof forecast.weather[0].icon === "string"
+		) {
+			const icon =
+				forecast.weather[0].icon.toLowerCase();
+
+			if (icon.endsWith("n")) {
+				return "night";
+			}
+
+			if (icon.endsWith("d")) {
+				return "day";
+			}
+		}
+
+		/*
+		 * Final fallback: estimate from the forecast's local hour.
+		 */
+		const timestamp =
+			Number(forecast && forecast.dt);
+
+		const timezoneOffset =
+			Number(city && city.timezone) || 0;
+
+		if (Number.isFinite(timestamp)) {
+			const localDate = new Date(
+				(timestamp + timezoneOffset) * 1000
+			);
+
+			const localHour =
+				localDate.getUTCHours();
+
+			return (
+				localHour >= 6 &&
+				localHour < 18
+					? "day"
+					: "night"
+			);
+		}
+
+		return "day";
+	},
+
+	getDominantValue: function(counts, fallback) {
+		let dominantValue = fallback;
+		let dominantCount = -1;
+
+		for (const [value, count] of counts.entries()) {
+			if (count > dominantCount) {
+				dominantValue = value;
+				dominantCount = count;
+			}
+		}
+
+		return dominantValue;
+	},
+
+	roundOne: function(value) {
+		return (
+			Math.round(Number(value) * 10) / 10
+		);
+	},
+
 	scheduleUpdate: function(delay) {
-		var nextLoad = this.config.updateInterval;
-		if (typeof delay != "undefined" && delay >= 0) {
-			nextLoad = delay;
+		const nextLoad =
+			typeof delay !== "undefined" &&
+			delay >= 0
+				? delay
+				: this.config.updateInterval;
+
+		if (this.updateTimer) {
+			clearTimeout(this.updateTimer);
 		}
-		
-		var self = this;
-		setTimeout(function() {
-			self.updateWeather();
-		}, nextLoad);
-	},
+
+		this.updateTimer = setTimeout(
+			() => {
+				this.updateWeather();
+			},
+			nextLoad
+		);
+	}
 });
