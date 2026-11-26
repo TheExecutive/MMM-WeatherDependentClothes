@@ -51,7 +51,10 @@ Module.register("MMM-WeatherDependentClothes", {
 		iconPath: "icons/",
 		iconScale: 1,
 		iconSize: 64,
-		iconSeperator: "extendedForecastSymbol00",
+		iconSeperator: "extendedForecastSymbol00", // unused since Now/Later labels
+		showCaptions: true,          // short name under each icon (preference "label", or a tidy "name")
+		nowLabel: "Now",
+		laterLabel: "Later",
 
 		/*
 		 * Supported condition properties:
@@ -63,6 +66,7 @@ Module.register("MMM-WeatherDependentClothes", {
 		 * windSpeed_min / windSpeed_max
 		 * rainfall_min / rainfall_max
 		 * cloudDensity_min / cloudDensity_max
+		 * uv_min / uv_max (needs MMM-OpenWeatherMapForecast; peak UV in each period)
 		 *
 		 * Minimum values are inclusive.
 		 * Maximum values are exclusive.
@@ -308,6 +312,8 @@ Module.register("MMM-WeatherDependentClothes", {
 		this.rainfall = [0, 0];
 		this.cloudDensity = [0, 0];
 
+		this.uvIndex = [null, null];
+
 		this.hasExtendedForecast = false;
 		this.loaded = false;
 		this.updateTimer = null;
@@ -330,14 +336,9 @@ Module.register("MMM-WeatherDependentClothes", {
 			return wrapper;
 		}
 
-		const forecast = document.createElement("div");
-		const forecastExtended = document.createElement("div");
-
-		forecast.style.display = "inline";
-		forecastExtended.style.display = "inline";
-
-		const displayedMainIcons = new Set();
-		const displayedExtendedIcons = new Set();
+		const now = [];
+		const later = [];
+		const seen = new Set();
 
 		for (const cloth of this.config.preferences) {
 			if (!cloth || !cloth.icon) {
@@ -346,60 +347,101 @@ Module.register("MMM-WeatherDependentClothes", {
 
 			const conditions = cloth.conditions || {};
 
-			const mainMatch =
-				this.matchesConditions(conditions, 0);
-
-			const extendedMatch =
-				this.hasExtendedForecast &&
-				this.matchesConditions(conditions, 1);
-
-			if (
-				mainMatch &&
-				!displayedMainIcons.has(cloth.icon)
-			) {
-				forecast.appendChild(
-					this.createClothingIcon(cloth)
-				);
-
-				displayedMainIcons.add(cloth.icon);
-			} else if (
-				extendedMatch &&
-				!displayedExtendedIcons.has(cloth.icon) &&
-				!displayedMainIcons.has(cloth.icon)
-			) {
-				forecastExtended.appendChild(
-					this.createClothingIcon(cloth)
-				);
-
-				displayedExtendedIcons.add(cloth.icon);
+			if (this.matchesConditions(conditions, 0)) {
+				if (!seen.has(cloth.icon)) now.push(cloth);
+				seen.add(cloth.icon);
 			}
 		}
 
-		wrapper.appendChild(forecast);
+		// "Later" lists only what you'll need that you don't already have on.
+		for (const cloth of this.config.preferences) {
+			if (
+				cloth && cloth.icon &&
+				!seen.has(cloth.icon) &&
+				this.matchesConditions(cloth.conditions || {}, 1)
+			) {
+				later.push(cloth);
+				seen.add(cloth.icon);
+			}
+		}
 
-		if (forecastExtended.children.length > 0) {
-			const separator = document.createElement("img");
+		wrapper.className = "wdc";
+		wrapper.appendChild(this.createGroup(this.config.nowLabel, now, "wdc-now"));
 
-			separator.src =
-				this.data.path +
-				this.config.iconPath +
-				this.config.iconSeperator +
-				".png";
-
-			separator.alt = "Extended forecast";
-
-			separator.style.height =
-				`${this.config.iconScale * this.config.iconSize}px`;
-
-			separator.style.width = "auto";
-			separator.style.display = "inline";
-			separator.style.padding = "0 5px";
-
-			wrapper.appendChild(separator);
-			wrapper.appendChild(forecastExtended);
+		if (later.length > 0) {
+			wrapper.appendChild(this.createGroup(`${this.config.laterLabel} +`, later, "wdc-later"));
 		}
 
 		return wrapper;
+	},
+
+	createGroup: function(label, clothes, className) {
+		const group = document.createElement("div");
+		group.className = `wdc-group ${className}`;
+
+		const heading = document.createElement("div");
+		heading.className = "wdc-label";
+		heading.textContent = label;
+		group.appendChild(heading);
+
+		const row = document.createElement("div");
+		row.className = "wdc-row";
+
+		for (const cloth of clothes) {
+			const item = document.createElement("div");
+			item.className = "wdc-item";
+			item.appendChild(this.createClothingIcon(cloth));
+
+			if (this.config.showCaptions) {
+				const caption = document.createElement("div");
+				caption.className = "wdc-caption";
+				caption.textContent = this.caption(cloth);
+				item.appendChild(caption);
+			}
+
+			row.appendChild(item);
+		}
+
+		group.appendChild(row);
+		return group;
+	},
+
+	/* "Day Light Jacket" -> "Light Jacket", "Moderate Rain - Rain Jacket" -> "Rain Jacket". */
+	caption: function(cloth) {
+		if (cloth.label) {
+			return cloth.label;
+		}
+
+		const name = String(cloth.name || cloth.icon);
+		const afterDash = name.includes(" - ") ? name.split(" - ").pop() : name;
+
+		return afterDash.replace(/^(Hot |Cold )?(Day|Night) /, "").trim();
+	},
+
+	getStyles: function() {
+		return [this.file("MMM-WeatherDependentClothes.css")];
+	},
+
+	/* Peak UV for the next 3 hours and the 9 after, from MMM-OpenWeatherMapForecast. */
+	notificationReceived: function(notification, payload) {
+		if (notification !== "OPENWEATHER_ONE_CALL_FORECAST_WEATHER_UPDATE" || !payload) {
+			return;
+		}
+
+		const hourly = Array.isArray(payload.hourly) ? payload.hourly.map((h) => h && h.uvi) : [];
+		const peak = (values) => {
+			const numbers = values.filter(Number.isFinite);
+			return numbers.length ? Math.max(...numbers) : null;
+		};
+
+		this.uvIndex = [
+			peak(hourly.length ? hourly.slice(0, 3) : [payload.current && payload.current.uvi]),
+			peak(hourly.slice(3, 12))
+		];
+
+		if (this.loaded) {
+			this.updateDom(this.config.animationSpeed);
+		}
 	},
 
 	createClothingIcon: function(cloth) {
@@ -413,6 +455,7 @@ Module.register("MMM-WeatherDependentClothes", {
 
 		image.alt = `[${cloth.name || cloth.icon}]`;
 		image.title = cloth.name || cloth.icon;
+		image.className = "wdc-icon";
 
 		if (this.config.iconScale !== 1) {
 			image.style.height =
@@ -492,6 +535,17 @@ Module.register("MMM-WeatherDependentClothes", {
 				cloudDensity,
 				condition.cloudDensity_min,
 				condition.cloudDensity_max
+			)
+		) {
+			return false;
+		}
+
+		if (
+			(typeof condition.uv_min !== "undefined" || typeof condition.uv_max !== "undefined") &&
+			!this.matchesRange(
+				this.uvIndex && Number.isFinite(this.uvIndex[forecastIndex]) ? this.uvIndex[forecastIndex] : NaN,
+				condition.uv_min,
+				condition.uv_max
 			)
 		) {
 			return false;

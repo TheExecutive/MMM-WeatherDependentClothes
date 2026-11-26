@@ -1,0 +1,7 @@
+.MMM-WeatherDependentClothes .wdc { display: flex; justify-content: flex-end; align-items: flex-start; gap: 18px; text-shadow: 0 0 4px #000, 0 1px 2px #000; }
+.MMM-WeatherDependentClothes .wdc-later { padding-left: 18px; border-left: 1px solid rgba(255, 255, 255, 0.35); }
+.MMM-WeatherDependentClothes .wdc-label { font-size: 14px; line-height: 1.2; letter-spacing: 0.05em; text-transform: uppercase; color: #bbb; text-align: left; margin-bottom: 4px; }
+.MMM-WeatherDependentClothes .wdc-row { display: flex; gap: 6px; }
+.MMM-WeatherDependentClothes .wdc-item { display: flex; flex-direction: column; align-items: center; width: 54px; }
+.MMM-WeatherDependentClothes .wdc-icon { display: block; }
+.MMM-WeatherDependentClothes .wdc-caption { font-size: 12px; line-height: 1.15; color: #ddd; text-align: center; margin-top: 2px; }
